@@ -9,3 +9,5 @@ dist/
 
 .compatibility/
 node_modules/
+
+AGENTS.md
