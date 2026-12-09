@@ -17,6 +17,10 @@ Changes use short-lived branches and reviewed pull requests into
 there is no separate permanent beta, RC or release branch. Branch/tag pushes do
 not publish stable releases. Every repository versions and releases independently.
 
+When present, `release-version-state` is a persistent allocation ledger. Retain
+it separately from development branches; never merge, rebase or reset it. See
+[ledger retention and recovery](https://github.com/victron-venus/venus-os-ci-toolkit/blob/main/docs/VERSIONING.md#durable-allocation-and-retries).
+
 The committed base version comes from `version`. A release preparation PR
 updates that version and any required native/package companion versions together.
 Version numbers are explicit; a commit message does not automatically select one.
@@ -147,3 +151,7 @@ Changes to the lifecycle, required gates or version/asset mappings go through PR
 review together with the corresponding workflow changes. Update the toolkit
 template and `.release-policy.json`, then regenerate and review this document and
 the runbook. The README links here rather than duplicating the release procedure.
+
+## Release-candidate fuzzing
+
+Every RC must pass bounded, network-isolated fuzz campaigns against the exact candidate source. The release inventory includes the report and its version-plan receipt. PRs, betas, nightlies and stable builds do not run these campaigns; stable qualification verifies the accepted RC evidence. See [the shared fuzzing contract](docs/rc-fuzzing.md) and this project's `.github/fuzz.json` for targets and budgets.

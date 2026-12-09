@@ -5,13 +5,13 @@ permissions:
   contents: read
 jobs:
   scan:
-    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/security-scan.yml@ece79d1b1ca40d3068d373e515daf58115489a22
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/security-scan.yml@815827a27674ca813f66757fbdba2ac60e729e26 # main
     permissions:
       contents: read
       actions: read
       security-events: write
     with:
-      languages: python,go
+      languages: python,javascript,go
       run-codeql: true
       run-trivy: true
       run-dependency-review: true

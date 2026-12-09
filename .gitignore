@@ -1,7 +1,13 @@
 .venv/
+.ha-test/
 __pycache__/
 *.pyc
 dist/
 .coverage
 .ruff_cache/
 .DS_Store
+
+.compatibility/
+node_modules/
+
+AGENTS.md

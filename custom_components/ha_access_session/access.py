@@ -9,18 +9,26 @@ from datetime import timedelta
 from hashlib import sha256
 import json
 import re
+import ssl
 import time
 from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientTimeout, web
+from aiohttp.web_protocol import RequestPayloadError
 import jwt
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
+
+from .tls_policy import enforce_peer_key_policy
 
 HEADER = "Cf-Access-Jwt-Assertion"
 SESSION_PATH = "/api/ha_access_session/v1/session"
 CONTRACT_VERSION = 1
+# Empty requests need only reach EOF; do not let an unfinished body hold a
+# request open indefinitely before identity verification.
+SESSION_BODY_TIMEOUT_SECONDS = 2
 
 
 def https_origin(value):
@@ -124,6 +132,8 @@ class AccessSessions(HomeAssistantView):
             raise ValueError("Client ID must belong to the configured origin")
         self.persist = persist
         self.lock = asyncio.Lock()
+        # A dedicated context avoids weakening Home Assistant's shared session.
+        self.jwks_tls = enforce_peer_key_policy(ssl.create_default_context())
         self.keys, self.fetched = {}, 0
         self.sessions = {}
         self.tombstones = dict(tombstones or {})
@@ -157,6 +167,7 @@ class AccessSessions(HomeAssistantView):
                 self.config.issuer + "/cdn-cgi/access/certs",
                 timeout=ClientTimeout(total=5),
                 allow_redirects=False,
+                ssl=self.jwks_tls,
             ) as response:
                 if response.status != 200:
                     raise web.HTTPServiceUnavailable(text="Identity verification unavailable")
@@ -213,7 +224,8 @@ class AccessSessions(HomeAssistantView):
 
     def expire(self, key):
         session = self.sessions.pop(key, None)
-        self.timers.pop(key, None)
+        if cancel := self.timers.pop(key, None):
+            cancel()
         if session:
             self.hass.auth.async_remove_refresh_token(session)
 
@@ -236,11 +248,18 @@ class AccessSessions(HomeAssistantView):
             or request.headers.get("Sec-Fetch-Site") == "cross-site"
         ):
             raise web.HTTPForbidden()
-        if (
-            request.method != "POST"
-            or request.can_read_body
-            or list(request.query.items()) not in ([], [("revoke", "1")])
-        ):
+        if request.method != "POST" or list(request.query.items()) not in ([], [("revoke", "1")]):
+            raise web.HTTPBadRequest(text="Expected an empty version 1 session request")
+        try:
+            # can_read_body indicates an unfinished stream, not a nonempty
+            # payload. A zero-length chunked request may still be awaiting EOF.
+            async with asyncio.timeout(SESSION_BODY_TIMEOUT_SECONDS):
+                first_byte = await request.content.read(1)
+        except TimeoutError:
+            raise web.HTTPRequestTimeout(text="Session request body did not finish") from None
+        except (ClientError, OSError, RequestPayloadError):
+            raise web.HTTPBadRequest(text="Invalid session request body") from None
+        if first_byte:
             raise web.HTTPBadRequest(text="Expected an empty version 1 session request")
         assertions = request.headers.getall(HEADER, [])
         if len(assertions) != 1 or not 0 < len(assertions[0]) <= 16384:
@@ -288,10 +307,17 @@ class AccessSessions(HomeAssistantView):
                     access_token_expiration=timedelta(seconds=config.token_lifetime_seconds),
                 )
                 self.sessions[key] = session
+
+                @callback
+                def expire_session(_):
+                    # HA dispatches undecorated synchronous listeners to its
+                    # executor. Auth removal and this state belong to the loop.
+                    self.expire(key)
+
                 self.timers[key] = async_call_later(
                     self.hass,
                     max(0, claims["exp"] - time.time()),
-                    lambda _: self.expire(key),
+                    expire_session,
                 )
             elif session.id not in user.refresh_tokens:
                 self.expire(key)
