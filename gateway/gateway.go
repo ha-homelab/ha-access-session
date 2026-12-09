@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -43,7 +42,7 @@ type active struct {
 	cancels map[uint64]context.CancelFunc
 }
 
-// Gateway admits only signed identities, static files and two fixed HA routes.
+// Gateway admits only signed identities, static files and explicit HA routes.
 type Gateway struct {
 	config   Config
 	verifier *oidc.IDTokenVerifier
@@ -61,27 +60,13 @@ func New(ctx context.Context, config Config) (*Gateway, error) {
 	if err := config.normalize(); err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: boundedTransport{http.DefaultTransport},
+	client := &http.Client{Timeout: 5 * time.Second, Transport: keySetTransport{secureTransport()},
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	ctx = oidc.ClientContext(ctx, client)
 	keys := oidc.NewRemoteKeySet(ctx, config.Issuer+"/cdn-cgi/access/certs")
 	verifier := oidc.NewVerifier(config.Issuer, keys, &oidc.Config{ClientID: config.Audience,
 		SupportedSigningAlgs: []string{oidc.RS256}})
 	return newWithVerifier(config, verifier)
-}
-
-type boundedTransport struct{ inner http.RoundTripper }
-type limitedBody struct {
-	io.Reader
-	io.Closer
-}
-
-func (t boundedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	response, err := t.inner.RoundTrip(r)
-	if err == nil {
-		response.Body = limitedBody{io.LimitReader(response.Body, 65537), response.Body}
-	}
-	return response, err
 }
 
 func loadFiles(dir string, provided ...fs.FS) (map[string][]byte, error) {
@@ -153,6 +138,7 @@ func newWithVerifier(c Config, verifier *oidc.IDTokenVerifier) (*Gateway, error)
 	g := &Gateway{config: c, verifier: verifier, files: files, host: public.Host,
 		revoked: make(map[string]time.Time), active: make(map[string]*active)}
 	g.proxy = &httputil.ReverseProxy{
+		Transport: secureTransport(),
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(upstream)
 			p.Out.Host = g.host
@@ -185,7 +171,7 @@ func newWithVerifier(c Config, verifier *oidc.IDTokenVerifier) (*Gateway, error)
 				location, err := url.Parse(r.Header.Get("Location"))
 				// Only an explicitly enabled OAuth callback may redirect, to
 				// this exact public origin. No external token destination.
-				if !c.EnableHALogin || err != nil || location.Scheme != "https" || location.Host != g.host || location.Path != "/" || !validCallback(location.Query()) {
+				if mediaArtworkPath.MatchString(r.Request.URL.Path) || !c.EnableHALogin || err != nil || location.Scheme != "https" || location.Host != g.host || location.Path != "/" || !validCallback(location.Query()) {
 					return errors.New("upstream redirects are forbidden")
 				}
 			}
@@ -331,40 +317,60 @@ func validNotBefore(raw json.RawMessage, now int64) bool {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	deny := func(message string, status int) {
+		stopRequestBody(w, r)
+		http.Error(w, message, status)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("X-Frame-Options", "DENY")
+	// These routes never consume a GET/HEAD body. Reject its framing before
+	// even local responses can trigger net/http's automatic body drain.
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		(r.ContentLength != 0 || len(r.TransferEncoding) != 0 ||
+			len(r.Trailer) != 0 || len(r.Header.Values("Trailer")) != 0) {
+		deny("GET and HEAD requests must be bodyless", http.StatusBadRequest)
+		return
+	}
 	if r.Method == "GET" && r.URL.Path == "/healthz" {
 		w.WriteHeader(200)
 		return
 	}
 	if r.Host != g.host {
-		http.Error(w, "unrecognized host", 403)
+		deny("unrecognized host", 403)
 		return
 	}
 	origins := r.Header.Values("Origin")
-	if len(origins) > 1 || (len(origins) == 1 && origins[0] != g.config.Origin) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		http.Error(w, "unrecognized origin", 403)
+	// A link or identity-provider redirect may navigate from another site to
+	// the dashboard. Only the top-level HTML entry point gets this exception;
+	// it still requires the signed, mapped assertion below. API calls, embeds
+	// and writes retain the cross-site rejection.
+	modes, destinations := r.Header.Values("Sec-Fetch-Mode"), r.Header.Values("Sec-Fetch-Dest")
+	documentNavigation := r.Method == http.MethodGet && r.URL.Path == "/" &&
+		len(modes) == 1 && modes[0] == "navigate" && len(destinations) == 1 && destinations[0] == "document"
+	if len(origins) > 1 || (len(origins) == 1 && origins[0] != g.config.Origin) ||
+		(r.Header.Get("Sec-Fetch-Site") == "cross-site" && !documentNavigation) {
+		deny("unrecognized origin", 403)
 		return
 	}
 	if path.Clean(r.URL.Path) != r.URL.Path || strings.Contains(r.URL.Path, "\\") || r.URL.EscapedPath() != r.URL.Path {
-		http.NotFound(w, r)
+		deny("404 page not found", http.StatusNotFound)
 		return
 	}
 	assertions := r.Header.Values(AssertionHeader)
 	if len(assertions) != 1 || len(assertions[0]) == 0 || len(assertions[0]) > 16384 {
-		http.Error(w, "signed Access assertion required", 401)
+		deny("signed Access assertion required", 401)
 		return
 	}
 	if !validProtectedHeader(assertions[0]) {
-		http.Error(w, "invalid protected header", 401)
+		deny("invalid protected header", 401)
 		return
 	}
 	token, err := g.verifier.Verify(r.Context(), assertions[0])
 	if err != nil {
-		http.Error(w, "invalid Access assertion", 401)
+		deny("invalid Access assertion", 401)
 		return
 	}
 	var c claims
@@ -372,19 +378,19 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if token.Claims(&c) != nil || c.Subject == nil || c.Type != "app" || c.IssuedAt <= 0 || c.IssuedAt > now ||
 		c.Expires <= now || c.Expires-c.IssuedAt <= 0 || c.Expires-c.IssuedAt > int64(g.config.MaxAssertionLifetimeSeconds) ||
 		!validNotBefore(c.NotBefore, now) {
-		http.Error(w, "invalid Access claims", 401)
+		deny("invalid Access claims", 401)
 		return
 	}
 	network := g.config.AllowTrustedNetwork && *c.Subject == "" && len(c.Email) == 0 && len(c.CommonName) == 0
 	var email string
 	owner := *c.Subject != "" && len(c.CommonName) == 0 && json.Unmarshal(c.Email, &email) == nil && email == g.config.Email
 	if !network && !owner {
-		http.Error(w, "Access identity not mapped", 403)
+		deny("Access identity not mapped", 403)
 		return
 	}
 	key := hash(assertions[0])
 	if g.isRevoked(key) {
-		http.Error(w, "session revoked", 401)
+		deny("session revoked", 401)
 		return
 	}
 	if r.Method == "GET" && r.URL.Path == "/session" && r.URL.RawQuery == "" {
@@ -411,18 +417,24 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	exchange := r.URL.Path == "/session/ha" && r.Method == "POST" &&
-		(r.URL.RawQuery == "" || r.URL.RawQuery == "revoke=1") && r.ContentLength == 0 && len(r.TransferEncoding) == 0
+		(r.URL.RawQuery == "" || r.URL.RawQuery == "revoke=1")
 	websocket := r.URL.Path == "/api/websocket" && r.Method == "GET" && r.URL.RawQuery == "" &&
 		strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 	login := g.config.EnableHALogin && g.loginRoute(r)
-	if (!exchange && !websocket && !login) || ((exchange || websocket || r.Method == "POST") && len(origins) != 1) {
-		http.NotFound(w, r)
+	artwork := g.config.EnableMediaArtwork && mediaArtworkRoute(r)
+	if (!exchange && !websocket && !login && !artwork) || ((exchange || websocket || r.Method == "POST") && len(origins) != 1) {
+		deny("404 page not found", http.StatusNotFound)
 		return
 	}
 	if login && r.Method == "POST" {
 		r.Body = http.MaxBytesReader(w, r.Body, 65536)
 	}
 	deadline := time.Now().Add(g.config.connectionLifetime())
+	if artwork {
+		if artworkDeadline := time.Now().Add(mediaArtworkTimeout); artworkDeadline.Before(deadline) {
+			deadline = artworkDeadline
+		}
+	}
 	if token.Expiry.Before(deadline) {
 		deadline = token.Expiry
 	}
@@ -435,9 +447,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	unregister, ok := g.register(key, token.Expiry, trackingCancel)
 	if !ok {
-		http.Error(w, "session limit or revocation", 429)
+		deny("session limit or revocation", 429)
 		return
 	}
 	defer unregister()
+	if exchange && !normalizeSessionBody(ctx, w, r) {
+		return
+	}
 	g.proxy.ServeHTTP(w, r.WithContext(ctx))
 }

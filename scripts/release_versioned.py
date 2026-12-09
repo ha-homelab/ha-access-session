@@ -9,12 +9,14 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
+import secrets
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
@@ -149,6 +151,44 @@ def context(
     if gate:
         rc.validate_validation_run(gh, run, cast(dict[str, object], snapshot["data"]), channel)
     return info, run, snapshot
+
+
+def create_marker(repository: str, run: dict[str, object], plan_digest: str, nonce: str) -> str:
+    """Reserve the same UTF-8 body space at preparation and actual publication."""
+    identity = {"repository": repository, "source": run["head_sha"],
+                "run": run["id"], "attempt": run["run_attempt"],
+                "plan": plan_digest, "nonce": nonce}
+    marker = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    return "\n\n<!-- release-create " + marker + " -->"
+
+
+def create_confirmation(
+    run: dict[str, object], source_ref: tuple[str, object], consumed: bytes,
+) -> Callable[[rc.CreateReadback], None]:
+    """Bind one release-create call, without adding any cross-run recovery state."""
+
+    def confirm(readback: rc.CreateReadback) -> None:
+        current = readback.json(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}")
+        rc.require(isinstance(current, dict) and current.get("status") == "in_progress"
+                   and current.get("conclusion") is None
+                   and all(type(current.get(key)) is type(run[key]) and current[key] == run[key] for key in
+                           ("id", "run_attempt", "head_sha", "path", "event")),
+                   "Create readback run identity changed")
+        info = readback.json("")
+        rc.require(isinstance(info, dict) and isinstance(info.get("default_branch"), str)
+                   and f"git/ref/heads/{quote(info['default_branch'], safe='')}" == source_ref[0],
+                   "Create readback default branch changed")
+        rc.require(readback.json(source_ref[0]) == source_ref[1],
+                   "Create readback default source changed")
+        content = readback.json("contents/release-version-state.json?ref=release-version-state")
+        rc.require(isinstance(content, dict) and content.get("type") == "file"
+                   and content.get("encoding") == "base64" and isinstance(content.get("content"), str),
+                   "Invalid create readback ledger")
+        encoded = cast(str, cast(dict[str, object], content)["content"])
+        raw = base64.b64decode("".join(encoded.split()), validate=True)
+        rc.require(raw == consumed, "Create readback publication ledger changed")
+
+    return confirm
 
 
 # Keep source, workflow and byte verification together at the trust boundary.
@@ -481,6 +521,23 @@ def scheduled_reuse(
     return ""
 
 
+def candidate_provenance(
+    repository: str, channel: str, source_sha: str, run_id: int,
+    parent_tag: str | None,
+) -> str:
+    """Render the exact known publication text before any version reservation."""
+    description = (
+        f"Final build from accepted {parent_tag}; new verified package bytes."
+        if parent_tag
+        else f"{channel} candidate with a version fixed before compilation."
+    )
+    return (
+        description + f"\n\nSource: `{source_sha}`\n\n"
+        f"Validation: https://github.com/{repository}/actions/runs/{run_id}\n\n"
+        f"See `{rc.MANIFEST}` for package hashes and version input evidence."
+    )
+
+
 def prepare(args: argparse.Namespace) -> dict[str, object]:
     """Freeze one durable plan before any platform build consumes version files."""
     inputs = event_inputs()
@@ -512,6 +569,21 @@ def prepare(args: argparse.Namespace) -> dict[str, object]:
         or inputs["expected_sha"] == cast(str, run["head_sha"]),
         "Default branch changed since dispatch; refresh and retry",
     )
+    if kind == "push" and channel == "beta":
+        # Only a proven queued replacement may avoid a full cycle. Treat any
+        # unproven or unavailable detector result as a normal release attempt.
+        try:
+            superseded = rc.superseded_candidate(gh, info, run, channel)
+        except (rc.ReleaseError, ValueError, KeyError, TypeError, OSError):
+            superseded = None
+        if superseded:
+            return {
+                **superseded,
+                "channel": channel,
+                "version": "",
+                "build": "false",
+                "plan_artifact": "",
+            }
     parent = None
     if channel == "stable":
         rc.require_reviewers(gh)
@@ -559,6 +631,17 @@ def prepare(args: argparse.Namespace) -> dict[str, object]:
         return closed
     if channel in {"beta", "rc", "stable"}:
         rc.ensure_absent(gh, f"v{base}")
+    if policy.get("release_notes") is not None:
+        # Every channel selects the base-version section; do not allocate a
+        # sequence or build number merely to discover unpublishable notes.
+        # The publisher independently validates the same source again.
+        rc.release_notes(
+            gh, f"v{base}", cast(str, run["head_sha"]),
+            candidate_provenance(
+                gh.repo, channel, cast(str, run["head_sha"]), cast(int, run["id"]),
+                cast(str, parent["tag"]) if parent else None,
+            ) + create_marker(gh.repo, run, "0" * 64, "0" * 64),
+        )
     plan = reserve_plan(
         gh,
         policy,
@@ -707,11 +790,6 @@ def publish_versioned(args: argparse.Namespace) -> dict[str, object]:
         verify_reservation(gh, plan, cast(int, run["id"]), parent)
         if channel == "stable":
             rc.require_reviewers(gh)
-        description = (
-            f"Final build from accepted {parent['tag']}; new verified package bytes."
-            if parent
-            else f"{channel} candidate with a version fixed before compilation."
-        )
         superseded = rc.superseded_candidate(gh, info, run, channel)
         if superseded:
             return superseded
@@ -732,13 +810,35 @@ def publish_versioned(args: argparse.Namespace) -> dict[str, object]:
             gh,
             cast(str, plan["tag"]),
             cast(str, plan["source_sha"]),
-            description + f"\n\nSource: `{plan['source_sha']}`\n\n"
-            f"Validation: https://github.com/{gh.repo}/actions/runs/{run['id']}\n\n"
-            f"See `{rc.MANIFEST}` for package hashes and version input evidence.",
+            candidate_provenance(
+                gh.repo, channel, cast(str, plan["source_sha"]), cast(int, run["id"]),
+                cast(str, parent["tag"]) if parent else None,
+            ) + create_marker(gh.repo, run, version_plan.plan_digest(plan), secrets.token_hex(32)),
         )
         rc.EVIDENCE.parent.mkdir(parents=True, exist_ok=True)
         rc.EVIDENCE.write_bytes(content)
-        begin_publication(gh, plan, cast(int, run["id"]), parent)
+        source_path = f"git/ref/heads/{quote(cast(str, info['default_branch']), safe='')}"
+        source_ref = (source_path, gh.api(source_path))
+        automatic = (run["event"], channel) in {("push", "beta"), ("schedule", "nightly")}
+        if automatic:
+            captured = source_ref[1]
+            rc.require(
+                isinstance(captured, dict)
+                and captured.get("ref") == f"refs/heads/{info['default_branch']}"
+                and isinstance(captured.get("object"), dict)
+                and cast(dict[str, object], captured["object"]).get("type") == "commit"
+                and cast(dict[str, object], captured["object"]).get("sha") == run["head_sha"],
+                "Default branch moved before source snapshot",
+            )
+
+        def confirm_automatic_source() -> None:
+            rc.require(rc.repository_info(gh)["default_branch"] == info["default_branch"],
+                       "Automatic publication default branch changed; draft left unpublished")
+            rc.require(gh.api(source_path) == source_ref[1],
+                       "Automatic publication default source changed; draft left unpublished")
+
+        consumed = begin_publication(gh, plan, cast(int, run["id"]), parent)
+        confirm_create = create_confirmation(run, source_ref, consumed)
         result = rc._publish_prepared(  # pylint: disable=protected-access
             gh,
             cast(str, plan["tag"]),
@@ -746,6 +846,8 @@ def publish_versioned(args: argparse.Namespace) -> dict[str, object]:
             stage,
             channel != "stable",
             body,
+            confirm_create=confirm_create,
+            confirm_publish=confirm_automatic_source if automatic else None,
         )
     return {
         "status": "published",

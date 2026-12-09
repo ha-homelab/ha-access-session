@@ -17,6 +17,10 @@ root_files = {
     "CHANGELOG.md",
     "SECURITY.md",
     "RELEASING.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
+    "GOVERNANCE.md",
+    "ROADMAP.md",
     ".release-policy.json",
     "version",
     "go.mod",
@@ -25,6 +29,17 @@ root_files = {
     "requirements-dev.txt",
     "requirements-dev.lock",
     ".gitignore",
+}
+distribution_root_files = {
+    "LICENSE",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "RELEASING.md",
+    "CONTRIBUTING.md",
+    "CODE_OF_CONDUCT.md",
+    "GOVERNANCE.md",
+    "ROADMAP.md",
+    ".release-policy.json",
 }
 source_dirs = {
     "custom_components",
@@ -51,6 +66,20 @@ files = sorted(
 )
 
 
+# Include only reproducible browser-toolchain manifests, never installed npm caches.
+files = sorted(
+    set(files)
+    | {
+        p
+        for p in root.glob("tools/browser-compatibility/playwright-*/package*.json")
+        if p.is_file()
+        and not p.is_symlink()
+        and not any(parent.is_symlink() for parent in p.parents if parent.is_relative_to(root))
+        and p.name in {"package.json", "package-lock.json"}
+    }
+)
+
+
 def archive_tar(destination, entries):
     with destination.open("wb") as raw:
         with gzip.GzipFile(fileobj=raw, filename="", mode="wb", mtime=0) as compressed:
@@ -67,8 +96,8 @@ def archive_tar(destination, entries):
 integration = [
     p
     for p in files
-    if p.relative_to(root).parts[0] in {"custom_components", "licenses", "docs"}
-    or p.name in {"LICENSE", "README.md", "THIRD_PARTY_NOTICES.md"}
+    if p.relative_to(root).parts[0] in {"custom_components", "licenses", "docs", "examples"}
+    or p.relative_to(root).as_posix() in distribution_root_files
 ]
 with zipfile.ZipFile(
     dist / f"ha-access-session-{version}.zip", "w", compression=zipfile.ZIP_DEFLATED
@@ -93,7 +122,7 @@ for architecture in ("amd64", "arm64"):
         (p.relative_to(root).as_posix(), p, False)
         for p in files
         if p.relative_to(root).parts[0] in {"licenses", "docs", "examples"}
-        or p.name in {"README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"}
+        or p.relative_to(root).as_posix() in distribution_root_files
     ]
     archive_tar(dist / f"ha-access-gateway-{version}-linux-{architecture}.tar.gz", entries)
 archives = sorted(p for p in dist.iterdir() if p.suffix in {".gz", ".zip"} and version in p.name)

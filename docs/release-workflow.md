@@ -11,13 +11,27 @@ gate. Unknown files, incomplete history, code, workflows and lockfile changes ru
 full validation.
 
 The optional `change_scope` policy provides exact `documentation_paths`, exact
-`required_paths` for documentation used as a build input, and
+`required_paths` for documentation used as a build or release-contract input, and
 `always_validate_workflows` for independently required checks. Documentation paths
 cannot exempt source, tests, fixtures, build configuration or dependencies.
-Manual dispatch, scheduled runs and release qualification remain full. Only with
-explicit `change_scope` opt-in does a documentation-only push stop before release
-preparation, version allocation, artifact builds or publication. This does not
-change the configured nightly policy.
+Documentation-only skipping applies to PR and merge-queue Quality checks only.
+Main pushes, manual dispatch, scheduled runs and release qualification remain
+full, including required security and release-contract checks. This preserves
+current-source release guarantees and the configured nightly policy.
+
+### Updating documentation-only CI routing
+
+The `toolkit_revision` in `.release-policy.json` records the historical imported
+release stack; it does not select the generator used for a later update. Keep
+existing action pins and release implementation when changing this routing.
+Follow the [shared CI Toolkit regeneration guide](https://github.com/victron-venus/venus-os-ci-toolkit/blob/main/docs/CHANGE_SCOPE.md#regenerate-documentation-scope-safely)
+from this repository's root. It defines the supported pinned generator, required
+clean-checkout checks, and scope-only update and verification commands.
+
+Review the resulting diff and run the workflow contract tests. The local
+`test_ci_release_scope_contract.py` test rejects any release entry point that
+stops requiring full validation. Custom validator additions still need an
+explicit graph review; this narrow command does not add new validators.
 
 ## Local checks
 
@@ -111,6 +125,10 @@ upload remains an unpublished draft; inspect it before any manual recovery.
 GitHub releases do not deploy production. Existing push/tag/CI deployment hooks
 must be migrated or disabled before enabling automatic prereleases. Container
 and PyPI publication use verified stable assets as a separate explicit operation.
+
+## Qualified GitHub CLI
+
+Release jobs install and check the exact native GitHub CLI before GitHub API operations. For local use, follow [the supported CLI installation and TLS profile](release-github-cli.md).
 
 ## Project limits and rollout requirements
 
