@@ -61,7 +61,7 @@
   "toolkit_revision": "f0bf0ec4921619f0de09ecd3eaa5e8673e4f9695",
   "sign_releases": true,
   "fuzzing": {
-    "toolkit_ref": "815827a27674ca813f66757fbdba2ac60e729e26"
+    "toolkit_ref": "a01780fd1e8988376ca657a8890b1b43e101d07f"
   },
   "change_scope": {
     "documentation_paths": [
