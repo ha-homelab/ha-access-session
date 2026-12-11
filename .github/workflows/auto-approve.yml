@@ -26,7 +26,7 @@ jobs:
       (contains(github.event.pull_request.labels.*.name, 'auto-approve') ||
        (github.event.pull_request.head.repo.full_name == github.repository &&
         contains(fromJSON('["californiantiramisu","renovate[bot]"]'), github.event.pull_request.user.login)))
-    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/auto-approve-reusable.yml@a01780fd1e8988376ca657a8890b1b43e101d07f # main
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/auto-approve-reusable.yml@28ff8fea84401c9b85446eafa3332af1b6d4f7db # main
     secrets:
       BOT_PAT: ${{ secrets.BOT_PAT }}
       APPROVAL_PAT: ${{ secrets.APPROVAL_PAT }}
