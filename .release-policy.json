@@ -7,7 +7,8 @@
   "validation_workflows": [
     "tests.yml",
     "security.yml",
-    "documentation.yml"
+    "documentation.yml",
+    "toolkit-drift.yml"
   ],
   "artifact_pattern": "release-assets*",
   "local_checks": [
@@ -56,12 +57,12 @@
         "ecosystem": "pep440"
       }
     ],
-    "toolkit_revision": "f0bf0ec4921619f0de09ecd3eaa5e8673e4f9695"
+    "toolkit_revision": "28ff8fea84401c9b85446eafa3332af1b6d4f7db"
   },
-  "toolkit_revision": "f0bf0ec4921619f0de09ecd3eaa5e8673e4f9695",
+  "toolkit_revision": "28ff8fea84401c9b85446eafa3332af1b6d4f7db",
   "sign_releases": true,
   "fuzzing": {
-    "toolkit_ref": "a01780fd1e8988376ca657a8890b1b43e101d07f"
+    "toolkit_ref": "28ff8fea84401c9b85446eafa3332af1b6d4f7db"
   },
   "change_scope": {
     "documentation_paths": [
