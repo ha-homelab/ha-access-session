@@ -57,12 +57,12 @@
         "ecosystem": "pep440"
       }
     ],
-    "toolkit_revision": "680026efc3cdc7368c03892479f60c3afdca9ac8"
+    "toolkit_revision": "8780f05a5f247b0bc847246c7346193d1adf7f3a"
   },
   "toolkit_revision": "2b680c5f7d42780049ee38af90c0e955b6fe0f45",
   "sign_releases": true,
   "fuzzing": {
-    "toolkit_ref": "680026efc3cdc7368c03892479f60c3afdca9ac8"
+    "toolkit_ref": "8780f05a5f247b0bc847246c7346193d1adf7f3a"
   },
   "change_scope": {
     "documentation_paths": [
