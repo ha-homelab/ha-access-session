@@ -57,7 +57,7 @@
         "ecosystem": "pep440"
       }
     ],
-    "toolkit_revision": "2cdf603f9933740252f038af4218c2a2547aa6a3"
+    "toolkit_revision": "2563d63d7e03230f9b885feb5cb1963cbc2e5fa9"
   },
   "toolkit_revision": "2b680c5f7d42780049ee38af90c0e955b6fe0f45",
   "sign_releases": true,
@@ -79,5 +79,8 @@
   },
   "release_concurrency": {
     "queue": "single"
+  },
+  "version_state": {
+    "file": "version"
   }
 }
