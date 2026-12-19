@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   scan:
-    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/security-scan.yml@ef16a77cdbcd5b8e3073c91fcba7dc0dc2694a5d # main
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/security-scan.yml@fb3079095ed6bd29b80a24247c3aca898e0325ba # main
     permissions:
       contents: read
       actions: read
