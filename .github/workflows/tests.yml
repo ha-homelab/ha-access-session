@@ -6,7 +6,7 @@ permissions:
 jobs:
   browser-compatibility:
     name: Session demo browser acceptance
-    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@ef16a77cdbcd5b8e3073c91fcba7dc0dc2694a5d # main
+    uses: victron-venus/venus-os-ci-toolkit/.github/workflows/typescript-ci.yml@fb3079095ed6bd29b80a24247c3aca898e0325ba # main
     permissions:
       contents: read
     with:
