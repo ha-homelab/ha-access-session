@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "source": "venus-os-ci-toolkit/scripts/install_release.py",
-  "revision": "20b6abe639e90b78e11b74ec0676a366b55e607f",
+  "revision": "ff76c0537a8641b63b1c9e4c59c6d363db2263a4",
   "channel": "stable",
   "files": {
     ".githooks/commit-msg": "be8170622f15f3fac8f63f93bfb11ba07e69e7499dd8e55dcff05aec9c0828c7",
@@ -41,7 +41,7 @@
     ".github/release-tests/test_release_signing.py": "59adc071316d53a94ad8aa05c251f8b56ff40ccd087886a66f5767cce813a9ca",
     ".github/release-tests/test_release_state.py": "8154aeba9b74f5684364d999c2aedfa5caf33b73257d08ad6b387863b07f4a25",
     ".github/release-tests/test_release_validation.py": "3132eff82ee123aaabec3f4f8302fbad2888273969b475a596a53d4fea5e0417",
-    ".github/release-tests/test_required_gate_cancellation.py": "3958528103d86801998c35d0bfa9f7b61b30ff8eeaeca41e215b8f6fa9713aed",
+    ".github/release-tests/test_required_gate_cancellation.py": "917dab9fdc000abcb61e3d2b5b3140902d40b921889864d1be3bea9fe481a9ff",
     ".github/release-tests/test_runner_preflight.py": "81f795d9bd3dcb7f594f5872e9c13382db6ac66e4ac7ff81088741b60b67822f",
     ".github/release-tests/test_version_fixture.py": "031eb02e3b43b85f61e3487282e20ad10023120bc15a2253ceeb67af37872ac8",
     ".github/release-tests/test_version_plan.py": "b35bf1a106712d6f2effb166be057a4ee0fd04eeb4b0f7afa32281a03e096823",
@@ -52,7 +52,7 @@
     ".github/workflow-tests/test_merger_transport_pairing.py": "f51486ca1fe2bba780294aa733baef2ec5663a854dfcdede40ebb79a9585bac2",
     ".github/workflow-tests/test_workflow_yaml_contracts.py": "28cf5d9aad6d6a2850b027b0e2e1ee0c773208265c3784e256ed648cee8e2928",
     ".github/workflows/quality-gate.yml": "f5973040457831594ea5b512a7dfd55f683ed448f508a9f710f8f9ec6876232a",
-    ".github/workflows/release-pipeline.yml": "a84332e29075ef9d3ca77a61bb4be57e062713b4aca4985f8339f99b13bec3e8",
+    ".github/workflows/release-pipeline.yml": "4e60a979a5960662cde0db3669877af147ef8626b13b86d2cdd61f57a9a71f2e",
     ".github/workflows/toolkit-drift.yml": "61cf33974b49e4890583695393371ab90285fa5073e45d8dd4bf12688336f8d9",
     ".gitignore": "fc5f1842d3bd2c058ac0ce23c5b6597abbc4050d5246f43ac5932a6a141b89d3",
     ".sonarcloud.properties": "ee9d97c7694216f0c90ee7949b19b6cea2681017471046b72db2baba13624498",
